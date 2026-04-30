@@ -1,0 +1,128 @@
+clear; clc; close all;
+
+%% Data points
+D = [0.0  0.0;
+     1.5  2.0;
+     3.0  2.5;
+     4.5  2.0;
+     6.0  0.0];
+
+%% Step 1: chord-length parameterization
+chords = sqrt(sum(diff(D).^2, 2));
+cum    = [0; cumsum(chords)];
+t      = cum / cum(end);                 % normalized parameters in [0,1]
+
+fprintf('Chord lengths : '); fprintf('%.4f  ', chords); fprintf('\n');
+fprintf('Parameters    : '); fprintf('%.4f  ', t);      fprintf('\n');
+
+%% Step 2: order
+k = 4;                                    % cubic
+
+%% Step 3: knot vectors
+% Case 1: 5 control points -> 9 knots; interior knot from de Boor averaging
+u_int = mean(t(2:end-1));
+U1 = [zeros(1,4)  u_int  ones(1,4)];
+
+% Case 2: 4 control points -> 8 knots, no interior knots
+U2 = [zeros(1,4)  ones(1,4)];
+
+fprintf('U1            : '); fprintf('%.4f  ', U1); fprintf('\n');
+fprintf('U2            : '); fprintf('%.4f  ', U2); fprintf('\n');
+
+%% Step 4: basis function matrices (Cox-de Boor)
+N1 = basisMatrix(t, U1, 5, k);
+N2 = basisMatrix(t, U2, 4, k);
+
+%% Step 5 & 6: solve
+% Case 1: square 5x5 -> exact interpolation
+B1 = N1 \ D;
+
+% Case 2: 5x4 over-determined; force B(1)=D(1), B(4)=D(end), LS on middle
+A   = N2(2:4, 2:3);
+rhs = D(2:4,:) - N2(2:4,1)*D(1,:) - N2(2:4,4)*D(end,:);
+Bmid = A \ rhs;                          % MATLAB \ does least-squares
+B2  = [D(1,:); Bmid; D(end,:)];
+
+fprintf('\nCase 1 control points (exact interpolation):\n');
+fprintf('  B%d = (%7.4f, %7.4f)\n', [(1:5)' B1]');
+fprintf('\nCase 2 control points (least-squares fit):\n');
+fprintf('  B%d = (%7.4f, %7.4f)\n', [(1:4)' B2]');
+
+%% Step 7: sample and plot
+C1 = sampleCurve(B1, U1, k, 400);
+C2 = sampleCurve(B2, U2, k, 400);
+
+figure('Position', [100 100 1200 500]);
+
+% --- Case 1
+subplot(1,2,1); hold on;
+plot(C1(:,1), C1(:,2), '-',  'Color', [0.18 0.53 0.67], 'LineWidth', 2.2);
+plot(B1(:,1), B1(:,2), '--o', 'Color', [0.88 0.48 0.37], 'LineWidth', 1.4, ...
+     'MarkerSize', 8, 'MarkerFaceColor', 'w');
+plot(D(:,1),  D(:,2),  's',  'Color', [0.15 0.27 0.32], 'LineWidth', 1.5, ...
+     'MarkerSize', 10, 'MarkerFaceColor', [0.96 0.83 0.37]);
+title('Case 1: 5 control points (exact interpolation)');
+xlabel('x'); ylabel('y'); grid on; axis equal;
+legend('Cubic B-spline','Control polygon (5 pts)','Data points', ...
+       'Location','south');
+for i = 1:size(D,1); text(D(i,1)+0.1, D(i,2)-0.15, sprintf('D%d',i)); end
+for i = 1:size(B1,1); text(B1(i,1)+0.1, B1(i,2)+0.15, sprintf('B%d',i), ...
+                            'Color', [0.88 0.48 0.37]); end
+
+% --- Case 2
+subplot(1,2,2); hold on;
+plot(C2(:,1), C2(:,2), '-',  'Color', [0.18 0.53 0.67], 'LineWidth', 2.2);
+plot(B2(:,1), B2(:,2), '--o', 'Color', [0.88 0.48 0.37], 'LineWidth', 1.4, ...
+     'MarkerSize', 8, 'MarkerFaceColor', 'w');
+plot(D(:,1),  D(:,2),  's',  'Color', [0.15 0.27 0.32], 'LineWidth', 1.5, ...
+     'MarkerSize', 10, 'MarkerFaceColor', [0.96 0.83 0.37]);
+title('Case 2: 4 control points (least-squares fit)');
+xlabel('x'); ylabel('y'); grid on; axis equal;
+legend('Cubic B-spline','Control polygon (4 pts)','Data points', ...
+       'Location','south');
+for i = 1:size(D,1); text(D(i,1)+0.1, D(i,2)-0.15, sprintf('D%d',i)); end
+for i = 1:size(B2,1); text(B2(i,1)+0.1, B2(i,2)+0.15, sprintf('B%d',i), ...
+                            'Color', [0.88 0.48 0.37]); end
+
+sgtitle(['Cubic B-spline through D1(0,0), D2(1.5,2), '...
+         'D3(3,2.5), D4(4.5,2), D5(6,0)']);
+saveas(gcf, 'bspline_comparison.png');
+
+
+%% ===================== local functions ======================
+function v = coxDeBoor(i, k, U, x)
+% N_{i,k}(x) on knot vector U (1-based indexing).  k = order.
+    if k == 1
+        if (U(i) <= x && x < U(i+1)) || ...
+           (x == U(end) && U(i+1) == U(end) && U(i) < U(i+1))
+            v = 1;
+        else
+            v = 0;
+        end
+        return
+    end
+    d1 = U(i+k-1) - U(i);
+    d2 = U(i+k)   - U(i+1);
+    if d1 == 0,  a = 0; else, a = (x - U(i))    / d1 * coxDeBoor(i,   k-1, U, x); end
+    if d2 == 0,  b = 0; else, b = (U(i+k) - x)  / d2 * coxDeBoor(i+1, k-1, U, x); end
+    v = a + b;
+end
+
+function M = basisMatrix(t_vals, U, n_cp, k)
+    M = zeros(numel(t_vals), n_cp);
+    for r = 1:numel(t_vals)
+        for j = 1:n_cp
+            M(r, j) = coxDeBoor(j, k, U, t_vals(r));
+        end
+    end
+end
+
+function pts = sampleCurve(B, U, k, n_samples)
+    xs  = linspace(U(k), U(end-k+1), n_samples);
+    pts = zeros(n_samples, size(B,2));
+    for r = 1:n_samples
+        for j = 1:size(B,1)
+            pts(r,:) = pts(r,:) + coxDeBoor(j, k, U, xs(r)) * B(j,:);
+        end
+    end
+end
